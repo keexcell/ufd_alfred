@@ -20,20 +20,19 @@ class Data():
         return Data(new_data)
 
 class Band():
-    def __init__(self, val, valerr, name, input_type='flux'):
-        if input_type=='flux':
-            self.mag = utils.flux2mag(val)
-            self.magerr = utils.fluxerr2magerr(val, valerr)
-        elif input_type=='mag':
-            self.mag = val
-            self.magerr = valerr
+    def __init__(self, mag_tuple, name):
+        mag0, mag, magerr = mag_tuple
+        self.mag = mag0
+        self.mag_dusty = mag
+        self.magerr = magerr
         self.str = name
         
     def apply_mask(self, mask):
         ## takes in a mask, applies it to the df, then returns another Data object
         new_mag = self.mag[mask]
+        new_dustymag = self.mag_dusty[mask]
         new_err = self.magerr[mask]
-        return Band(new_mag, new_err, self.str, input_type='mag')
+        return Band((new_mag, new_dustymag, new_err), self.str)
 
 class LSSTData(Data):
     def __init__(self, data, survey='',**kwargs):
@@ -101,34 +100,28 @@ class EuclidData(Data):
         num = 2 #as suggested in Zerjal et al
         #convert fluxes to nJy, that's what the flux -> mag functions assume
         self.mode = mode
+        band_dict = {}
         if mode == 1:
-            self.VIS = Band(data[f'FLUX_VIS_TO_{isoband2}_TEMPLFIT']*(10**3),
-                            data[f'FLUXERR_VIS_TO_{isoband2}_TEMPLFIT']*(10**3),
-                            'VIS')
-                            #data[f'FLUX_VIS_2FWHM_APER']*(10**3), data[f'FLUXERR_VIS_2FWHM_APER']*(10**3)
-            self.H = Band(data[f'FLUX_H_TEMPLFIT']*(10**3),
-                        data[f'FLUXERR_H_TEMPLFIT']*(10**3),
-                        'H')
-            self.Y = Band(data[f'FLUX_Y_TEMPLFIT']*(10**3),
-                        data[f'FLUXERR_Y_TEMPLFIT']*(10**3),
-                        'Y')
-            self.J = Band(data[f'FLUX_J_TEMPLFIT']*(10**3),
-                        data[f'FLUXERR_J_TEMPLFIT']*(10**3),
-                        'J')
-        elif mode == 2:
-            self.VIS = Band(data[f'FLUX_VIS_2FWHM_APER']*(10**3),
-                            data[f'FLUXERR_VIS_2FWHM_APER']*(10**3),
-                            'VIS')
-                            #data[f'FLUX_VIS_2FWHM_APER']*(10**3), data[f'FLUXERR_VIS_2FWHM_APER']*(10**3)
-            self.H = Band(data[f'FLUX_H_2FWHM_APER']*(10**3),
-                        data[f'FLUXERR_H_2FWHM_APER']*(10**3),
-                        'H')
-            self.Y = Band(data[f'FLUX_Y_2FWHM_APER']*(10**3),
-                        data[f'FLUXERR_Y_2FWHM_APER']*(10**3),
-                        'Y')
-            self.J = Band(data[f'FLUX_J_2FWHM_APER']*(10**3),
-                        data[f'FLUXERR_J_2FWHM_APER']*(10**3),
-                        'J')
+            form = ['FLUX_{band}_TEMPLFIT','FLUXERR_{band}_TEMPLFIT']
+            bands = [f'VIS_TO_{isoband2}','H','J','Y']
+        elif mode==2:
+            form = ['FLUX_{band}_2FWHM_APER','FLUXERR_{band}_2FWHM_APER']
+            bands = ['VIS','H','J','Y']
+        for band in bands:
+            fluxcol = form[0].replace("{band}",band)
+            fluxerrcol = form[1].replace("{band}",band)
+            mag = utils.flux2mag(data[fluxcol]*(10**3))
+            magerr = utils.fluxerr2magerr(data[fluxcol]*(10**3), data[fluxerrcol]*(10**3))
+            if 'VIS_TO' in band:
+                name = 'VIS'
+            else:
+                name = band
+            mag0 = utils.flux2correctedmag(data[fluxcol]*(10**3), self.ra, self.dec, name)
+            band_dict[name] = (mag0, mag, magerr)
+        self.VIS = Band(band_dict['VIS'], 'VIS')
+        self.H = Band(band_dict['H'], 'H')
+        self.Y = Band(band_dict['Y'], 'Y')
+        self.J = Band(band_dict['J'], 'J')
         #then because I have so many functions already defined, some retroactive definitions:
         self.VIS_mag = self.VIS.mag
         self.VIS_magerr = self.VIS.magerr
@@ -313,7 +306,8 @@ class Peak():
             self.member_candidates = member_candidates
         return member_candidates
         
-    def diagnostic_plots(self, iso_background_stars, all_background_stars, background_r, Region,
+    def diagnostic_plots(self, iso_background_stars, all_background_stars,  iso_near_stars, all_near_stars,
+                         background_r, Region,
                          plots_dir, data_dir, 
                          n_plots = 6, preload=True, save=True, cutouts=True):
         '''
@@ -325,35 +319,40 @@ class Peak():
         fig = plt.figure(figsize=(17,10))
         spec = gridspec.GridSpec(ncols=n_cols, nrows=2, figure=fig)
         # isochrone plot with just the member_candidates
-        ax1 = fig.add_subplot(spec[0,0])
+        plotting_functions.smooth_stellardensity(self, Region, ax=fig.add_subplot(spec[0,0]),legend=True)
+        plotting_functions.candidates_v_background(self, all_background_stars, ax=fig.add_subplot(spec[0,1]), legend=True)
+        plotting_functions.density_v_r(self, [iso_background_stars, all_background_stars], background_r, ax=fig.add_subplot(spec[0,2]),legend=True, mode='circle')
+
+        iso_plot_dict1 = {all_near_stars.label : {'data':(all_near_stars.band1,all_near_stars.band2),'markers':[5,all_near_stars.color]}}
         mem_candidates = self.member_candidates
         if type(mem_candidates)==Data:
-            plotting_functions.isochrone_plot([self.iso], {
-                f'Stars fit isochrone + within {background_r} deg' : {'data':(iso_background_stars.band1,iso_background_stars.band2),'markers':[5,'k']},
-                f'All stars within {background_r} deg' : {'data':(all_background_stars.band1,all_background_stars.band2),'markers':'hist'}
-                                                          },
-                                              title = "No member stars",
-                                              legend=True, colorbar=True,
-                                              x_lim = (-3, 3), y_lim = (26,16),
-                                              save = False, ax = ax1)
+            pass
         else:
-            plotting_functions.isochrone_plot([self.iso], {
-                f'All stars within {background_r} deg' : {'data':(all_background_stars.band1,all_background_stars.band2),'markers':'hist'},
-                f'Stars fit isochrone + within {background_r} deg' : {'data':(iso_background_stars.band1,iso_background_stars.band2),'markers':[5,'k']},
-                'Stars fit isochrone + within 1.2*radius deg' : {'data':(mem_candidates.band1, mem_candidates.band2),'markers':[10,'r']}
-                                                          },
-                                              legend=True, colorbar=True,
-                                              x_lim = (-3, 3), y_lim = (26,16),
-                                              save = False, ax = ax1)
+            iso_plot_dict1[f'Member candidates (Isochrone-filtered stars\nwithin {self.r} deg)'] = {'data':(mem_candidates.band1,mem_candidates.band2),'markers':[15,mem_candidates.color]}
+        plotting_functions.isochrone_plot([self.iso], iso_plot_dict1,
+                                           legend=True, colorbar=False, x_lim = (-1,1), y_lim = (26,16),
+                                           ax = fig.add_subplot(spec[1,0]), save = False)
+        angsep = projector.angsep(all_background_stars.ra, all_background_stars.dec, self.ra, self.dec)
+        sep = 0.25
+        radius_mask = (angsep > sep)
+        annulus_background_stars = all_background_stars.apply_mask(radius_mask)
+        iso_plot_dict2 = {f'All stars within {sep} < r <= 0.5 deg' : {'data':(annulus_background_stars.band1,annulus_background_stars.band2),'markers':[5,all_background_stars.color]}}
+        plotting_functions.isochrone_plot([self.iso], iso_plot_dict2,
+                                           legend=True, colorbar=False, x_lim = (-1,1), y_lim = (26,16),
+                                           ax = fig.add_subplot(spec[1,1]), save = False)
+        # if by some miracle that all works, can add a Hess diagram 
 
-        # scatterplot of the stars, radius, center, etc
-        #plotting_functions.candidate_scatterplot(self, ax = fig.add_subplot(spec[0,1]),legend=True)
-        iso_background_stars.label = f'isochrone stars within {background_r} deg'
-        all_background_stars.label = f'all stars within {background_r} deg'
-        plotting_functions.candidates_v_background(self, all_background_stars, ax=fig.add_subplot(spec[0,1]),legend=True)
-        plotting_functions.candidates_v_smoothbackground(self, Region, ax=fig.add_subplot(spec[0,2]),legend=True)
-        plotting_functions.density_v_r(self, [iso_background_stars, all_background_stars], ax=fig.add_subplot(spec[1,0]),legend=True, mode='circle')
+        fig.suptitle(f"Peak at {round(self.ra,2)},{round(self.dec,2)} deg, r = {round(self.r,2)} deg, dist mod = {round(self.distance_modulus,2)} ({int(self.distance)} kpc), {round(self.sig,2)} sigma", y=1, fontsize=12)
+        fig.tight_layout()
+        if save == True:
+            save_dir = plots_dir + f'/nside{self.region.nside}_pixel{self.region.pixel}'
+            if not os.path.exists(save_dir):
+                os.mkdir(save_dir)
+            fig.savefig(save_dir + f'/diagnostic_{self.id}.png',dpi=300, bbox_inches = "tight")
+        print('saved to ', save_dir + f'/diagnostic_{self.id}.png')
+        plt.close()
 
+        # make a separate cutout plot, when I'm ready
         if cutouts==True:
      
             cutout_radius_deg = 0.05
@@ -388,14 +387,7 @@ class Peak():
 
             ## eventually add LSST cutout
         
-        fig.suptitle(f"Peak at {round(self.ra,2)},{round(self.dec,2)} deg, r = {round(self.r,2)} deg, dist mod = {round(self.distance_modulus,2)} ({int(self.distance)} kpc), {round(self.sig,2)} sigma", y=1, fontsize=12)
-        fig.tight_layout()
-        if save == True:
-            save_dir = plots_dir + f'/nside{self.region.nside}_pixel{self.region.pixel}'
-            if not os.path.exists(save_dir):
-                os.mkdir(save_dir)
-            fig.savefig(save_dir + f'/diagnostic_{self.id}.png',dpi=300, bbox_inches = "tight")
-        plt.close()
+        
 
     
 #Below methods are to help with formatting things~~~~~~~~~~~~~~~~~~~~~~~

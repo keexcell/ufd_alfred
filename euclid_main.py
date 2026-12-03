@@ -49,6 +49,8 @@ with open('config.yaml', 'r') as ymlfile:
     ir_survey = cfg['ir_survey']
     ir_INCOLS = cfg[ir_survey]['INCOLS']
     ir_bands = cfg[ir_survey]['bands']
+    
+    
 #save duplicates diagnostic plot
 save_dir = plots_dir + f'/{ir_survey}_nside{nside_search}_pixel{pixel}'
 if not os.path.exists(save_dir):
@@ -99,9 +101,11 @@ SearchRegion.data_dict[ir_survey] = Data
 print('Data cleaned and stored', len(Data.data), ' objects left')
 
 ## Select for Stars -- Zerjal + point_like_prob Cuts
-morphology_mask = masks_and_filters.Zerjal_stars(Data)
-point_like_prob_mask = masks_and_filters.POINT_LIKE_PROB_stars(Data, 0.5)
-stars_mask = morphology_mask & point_like_prob_mask
+#morphology_mask = masks_and_filters.Zerjal_stars(Data)
+color_mask = masks_and_filters.color_polygon_stars(Data)
+point_like_prob_mask = masks_and_filters.POINT_LIKE_PROB_stars(Data, 0.05)
+stars_mask = color_mask & point_like_prob_mask 
+print('S-G separator plp>0.05, color polygon')
 ## fill in the masked values with np.nan
 stars_table = Data.data[stars_mask]
 if len(stars_table)==0:
@@ -234,11 +238,27 @@ for Peak in Peaks:
     print(f'{Peak.sig} sigma; (RA, Dec, d) = ({Peak.ra} deg, {Peak.dec} deg, {Peak.distance} kpc); r = {Peak.r} deg; mu = {Peak.distance_modulus} mag')
     print(Peak.samesig_duplicates)
     
-    background_r = 0.5
+    background_r = 0.5 #deg
+    near_r = 4/60 #4 arcmin->deg
+    background_color = '#6592b4'
+    isochrone_color = '#792017'
+    radius_color = '#b98233'
+    Peak.member_candidates.color = radius_color
     iso_background_stars = Peak.stars_within_the_radius(starsData=Peak.iso_stars, r=background_r, set_attr = False)
+    iso_background_stars.label = f'Isochrone-filtered stars within {background_r} deg'
+    iso_background_stars.color = isochrone_color
     all_background_stars = Peak.stars_within_the_radius(starsData=Stars, r=background_r, set_attr = False)
+    all_background_stars.label = f'All stars within {background_r} deg'
+    all_background_stars.color = background_color
+    iso_near_stars = Peak.stars_within_the_radius(starsData=Peak.iso_stars, r=near_r, set_attr = False)
+    iso_near_stars.label = f'Isochrone-filtered stars within {near_r} deg'
+    iso_near_stars.color = isochrone_color
+    all_near_stars = Peak.stars_within_the_radius(starsData=Stars, r=near_r, set_attr = False)
+    all_near_stars.label = f'All stars within {near_r} deg'
+    all_near_stars.color = background_color
 
-    Peak.diagnostic_plots(iso_background_stars, all_background_stars, background_r, SearchRegion,
+    Peak.diagnostic_plots(iso_background_stars, all_background_stars, iso_near_stars, all_near_stars,
+                          background_r, SearchRegion,
                           plots_dir, data_dir, 
                           preload=False, save=True, cutouts=False)  
 

@@ -11,6 +11,10 @@ from astropy import units as u
 # project specific
 from alfred import DataObjects
 
+with open('config.yaml', 'r') as ymlfile:
+    cfg = yaml.load(ymlfile, Loader=yaml.SafeLoader)
+    pckg_dir = os.path.expandvars(cfg['setup']['pckg_dir'])
+
 def normalize_array(y_array, x_array):
     y_array = np.array(y_array)
     area = np.trapezoid(y_array, x=x_array)
@@ -56,6 +60,22 @@ def flux2mag(flux):
     #if index is not None:
     #    return pd.Series(mag, index=index)
     return mag
+
+def flux2correctedmag(flux, ra, dec, band):
+    from dustmaps.sfd import SFDQuery
+    from dustmaps.config import config
+    config.reset()
+    config['data_dir'] = pckg_dir+'/dustmaps'
+
+    sfd = SFDQuery()
+    R_dict = {'VIS':1.83,'Y':0.98,'J':0.60,'H':0.31}
+
+    coord = SkyCoord(ra*u.deg, dec*u.deg, frame='icrs')
+    mag = flux2mag(flux)
+    ebv = sfd(coord)
+    R = R_dict[band]
+    mag_0 = mag - R*ebv
+    return mag_0
 
 # def flux2mag(flux):
 #    return (flux*u.nJy).to(u.ABmag).value <-- this instead ??

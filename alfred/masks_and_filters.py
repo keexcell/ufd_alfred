@@ -2,6 +2,9 @@
 ## All of these functions will return masks that can be put into the apply_mask methods
 
 import numpy as np
+import pandas as pd
+#import matplotlib.patches as patches
+from matplotlib.path import Path
 
 ## QUALITY MASKS BELOW HERE
 def clean_snr(band, error, threshold=5):
@@ -54,6 +57,14 @@ def niroptical_color_stars(MergedData_object):
     
     colormask = colormask_left | colormask_right | colormask_Hnans
     return colormask
+
+def color_polygon_stars(EuclidData_object):
+    color_color_x = EuclidData_object.VIS.mag - EuclidData_object.H.mag
+    color_color_y = EuclidData_object.Y.mag - EuclidData_object.H.mag
+    color_color_space = pd.DataFrame({'I-H' : color_color_x, 'Y-H' : color_color_y}).to_numpy()
+    poly = Path([(-1.5,-1.5),(-1.5,-0.4),(0.9,0.8),(1.4,0.8),(1.4,-0.4),(0.9,-0.4)],closed=True)
+    color_mask = poly.contains_points(color_color_space)
+    return color_mask
     
 def Zerjal_stars(MergedData_object):
     '''
@@ -61,7 +72,7 @@ def Zerjal_stars(MergedData_object):
     requires a MergedData object with .ellipticity and .mumax_minus_mag attributes
     returns a stellar selection
     '''
-    stars_mask = (MergedData_object.ellipticity < 0.2) 
+    stars_mask = (MergedData_object.ellipticity < 0.2)
     stars_mask &= (MergedData_object.mumax_minus_mag < -2.7) & (MergedData_object.mumax_minus_mag > -3.25)
     return stars_mask
 

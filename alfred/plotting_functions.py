@@ -49,7 +49,9 @@ except:
     print('No config file, this will mess up saving')
 
 #~~~~~~~~~START CANDIDATE SCATTERPLOT/IMAGE FUNCTIONS~~~~~~~~~~~~~~~~~~~
-
+radius_color = '#b98233'
+background_color = '#6592b4'
+isochrone_color = '#792017'
 def candidates_v_background(Peak, background_stars, ax = None, legend=True, colorbar=True, width=0.0002):
     '''
     Plots a scatterplot and histogram in RA v Dec space of:
@@ -79,41 +81,49 @@ def candidates_v_background(Peak, background_stars, ax = None, legend=True, colo
         fig, ax = plt.subplots(figsize=(12, 8))
     x_lim = (Peak.ra-Peak.r*1.5, Peak.ra+Peak.r*1.5) #(np.min(background_stars.ra), np.max(background_stars.ra))
     y_lim = (Peak.dec-Peak.r*1.5, Peak.dec+Peak.r*1.5) #(np.min(background_stars.dec), np.max(background_stars.dec))
-    h = ax.hist2d(background_stars.ra, background_stars.dec, 
-                    cmap='viridis', alpha=0.5, bins=25, 
-                  range = [[x_lim[0],x_lim[1]],[y_lim[0], y_lim[1]]])
-    if type(Peak.member_candidates)==type(background_stars):
-        ax.scatter(Peak.member_candidates.ra, Peak.member_candidates.dec,
-                   s=50, facecolors='none', edgecolors='r',
-                   label='Candidate member stars')
+    #h = ax.hist2d(background_stars.ra, background_stars.dec, 
+    #                cmap='viridis', alpha=0.5, bins=25, 
+    #              range = [[x_lim[0],x_lim[1]],[y_lim[0], y_lim[1]]])
+    print('background and iso stars scatter plot')
+    ax.scatter(background_stars.ra, background_stars.dec, s=5, c=background_color, label='Background stars')
+    #if type(Peak.member_candidates)==type(background_stars):
+    #    ax.scatter(Peak.member_candidates.ra, Peak.member_candidates.dec,
+    #               s=50, facecolors='none', edgecolors='r',
+    #               label='Candidate member stars')
+    ax.scatter(Peak.iso_stars.ra, Peak.iso_stars.dec, s=15, c=isochrone_color, label='Isochrone-filtered stars')
     ax.scatter(Peak.ra, Peak.dec,
-               marker='X',c='r',
-               label=f'Peak center and radius outline')
-    radius = Annulus((Peak.ra, Peak.dec),Peak.r, width, color='r')
+               marker='x',c=radius_color,
+               label=f'Peak center and aperature radius outline')
+    radius = Annulus((Peak.ra, Peak.dec),Peak.r, width, color=radius_color, ls='--')
     ax.add_artist(radius)
     ax.set(xlabel='RA (deg)', ylabel='Dec (deg)', title='Peak member candidates vs background stars')
     ax.invert_xaxis()
     if legend==True:
-        ax.legend(loc='upper right')
-    if colorbar==True:
-        cbar = plt.colorbar(h[3],ax=ax,label=background_stars.label)
+        ax.legend(loc='upper right', bbox_to_anchor=(1,1))
+    #if colorbar==True:
+    #    cbar = plt.colorbar(h[3],ax=ax,label=background_stars.label)
     if ax is None:
     	plt.close()
 
-def candidates_v_smoothbackground(Peak, Region, ax = None, legend=True, colorbar = True, width=0.0002):
+def smooth_stellardensity(Peak, Region, ax = None, legend=True, colorbar = True, width=0.0002):
     if ax is None:
         fig, ax = plt.subplots(figsize=(12, 8))
     x, y = Region.proj.sphereToImage(Peak.ra, Peak.dec)
+    xmin, ymin = Region.proj.sphereToImage(Peak.ra-0.2, Peak.dec-0.2)
+    xmax, ymax = Region.proj.sphereToImage(Peak.ra+0.2, Peak.dec+0.2)
     h_smooth = Peak.isofiltered_histsmooth
     delta_x = 0.01
     bins = np.arange(-8., 8. + 1.e-10, delta_x)
-    im = ax.imshow(h_smooth.T, extent=[bins[0], bins[-1], bins[0], bins[-1]], origin='lower')
-    ax.scatter(x, y, marker='x', color='r', label='Peak center')
-    ax.set(xlim = (x-0.5,x+0.5), ylim = (y-0.5,y+0.5), title= 'Peak center on smoothed isochrone-filtered stellar density')
+    im = ax.imshow(h_smooth.T, extent=[bins[0], bins[-1], bins[0], bins[-1]], origin='lower', cmap='Greys')
+    ax.plot(np.linspace(xmin,xmax,10), np.linspace(y,y,10), ls='--', color='k', label='Peak center')
+    ax.plot(np.linspace(x,x,10), np.linspace(ymin,ymax,10), ls='--', color='k')
+    ax.set(xlim = (xmin,xmax), ylim = (ymin,ymax), 
+           xlabel = r'$\Delta$RA +- 0.2', ylabel = r'$\Delta$Dec +- 0.2',
+           title= 'Smoothed isochrone-filtered stellar density')
     if legend==True:
         ax.legend(loc='upper right')
     if colorbar==True:
-        cbar = plt.colorbar(im,ax=ax, label='Smoothed isochrone filtered stellar density')
+        cbar = plt.colorbar(im,ax=ax,shrink=0.8)
     if ax is None:
     	plt.close()
 
@@ -320,7 +330,7 @@ def plotCutout(in_filename, title, Peak=None,
         plt.savefig(out_filename)
         plt.close()
 
-def density_v_r(Peak, stars_to_plot, mode = 'circle', ax=None, legend=True):
+def density_v_r(Peak, stars_to_plot, background_r, mode = 'circle', ax=None, legend=True):
     '''
     Plots line plot of number density (# stars/ area) vs radii from peak center
 
@@ -354,7 +364,7 @@ def density_v_r(Peak, stars_to_plot, mode = 'circle', ax=None, legend=True):
     if ax is None:
         fig, ax = plt.subplots(1,1)
         
-    radii = np.linspace(0.005,0.5,50)
+    radii = np.linspace(0.005,background_r,50)
     y_max = 0
     for starsData in stars_to_plot+['uniform']:
         if starsData=='uniform':
@@ -381,13 +391,13 @@ def density_v_r(Peak, stars_to_plot, mode = 'circle', ax=None, legend=True):
         if np.max(density_prob)>y_max:
             y_max=np.max(density_prob)
         if starsData=='uniform':
-            ax.plot(radii, density_prob, label = 'uniform density test', c='k', ls='-')
+            ax.scatter(radii, density_prob, label = 'Uniform density test', c='k')
         else:
-            ax.plot(radii, density_prob, label = starsData.label)
+            ax.scatter(radii, density_prob, label = starsData.label, c=starsData.color)
         
     ax.plot(np.linspace(aper_r,aper_r,10), np.linspace(0,y_max+5,10),
-            c='k', ls='--', alpha=0.5, label='radius of the peak aperature')
-    ax.set(xlabel = 'radius (deg)', ylabel= 'normalized density = stars/area', xlim=(0,aper_r*4), ylim=(0,y_max+5))
+            c=radius_color, ls='--', alpha=0.5, label='Aperature radius of peak')
+    ax.set(xlabel = 'Angular separation from center (deg)', ylabel= 'Normalized density (deg$^{-2}$)', xlim=(0,aper_r*4), ylim=(0,y_max+5))
     if legend==True:
         ax.legend()
     

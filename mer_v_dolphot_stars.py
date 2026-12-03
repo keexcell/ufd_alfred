@@ -1,24 +1,21 @@
 from astropy.table import Table, join, hstack
 import matplotlib.patches as patches
 from matplotlib.path import Path
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import ugali.utils.projector as projector
 from ugali.utils.projector import match
 from astropy.io import fits
-from dustmaps.config import config
-config.reset()
-config['data_dir'] = 'dustmaps'
-from dustmaps.sfd import SFDQuery
+
 from astropy.coordinates import SkyCoord
 from simple_adl.simple_adl import isochrone
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.colors import BoundaryNorm
 
 
-sfd = SFDQuery()
-R_dict = {'VIS':1.83,'Y':0.98,'J':0.60,'H':0.31}
+
 
 def flux2mag(flux):
     flux = flux*(10**3)
@@ -48,6 +45,14 @@ def fluxerr2magerr(flux, flux_err):
     return magerr
 
 def flux2correctedmag(flux, ra, dec, band):
+    from dustmaps.config import config
+    config.reset()
+    config['data_dir'] = 'dustmaps'
+    from dustmaps.sfd import SFDQuery
+    sfd = SFDQuery()
+    R_dict = {'VIS':1.83,'Y':0.98,'J':0.60,'H':0.31}
+    from astropy.coordinates import SkyCoord
+
     coord = SkyCoord(ra, dec, frame='icrs')
     mag = flux2mag(flux)
     ebv = sfd(coord)
@@ -57,7 +62,7 @@ def flux2correctedmag(flux, ra, dec, band):
     
 def radius_cut(data, ra_col, dec_col, r, center = (65.10, -32.83)):
     '''
-    scale is to rescale the radius to allow to be more inclusive
+    r is in deg
     '''
     angsep = projector.angsep(data[ra_col], data[dec_col], center[0], center[1])
     radius_mask = (angsep <= r)
@@ -65,7 +70,7 @@ def radius_cut(data, ra_col, dec_col, r, center = (65.10, -32.83)):
 
 def square_cut(data, ra_col, dec_col, length, center = (65.10, -32.83)):
     '''
-    length being 4' if it's a 4'x4' cutout
+    length is in arcmin (4 means 4x4 arcmin cutout)
     '''
     length_deg = length/60
     half_l_deg = length_deg/2
@@ -92,7 +97,9 @@ def merge_col(data1_mergeinto, data2_mergefrom, indices1, indices2, col_oldname,
 # OPENING FILES
 with fits.open('mer_catalog_v1.fits') as hdul:
     mer_data_before = Table.read(hdul)
-dolphot_data_before = Table.read('eri6_1deg_2pass_dolphot.parquet', format='parquet')
+print(mer_data_before.colnames)
+mer_data_before.write('32_9431_euclid.parquet', overwrite=True, format='parquet')
+dolphot_data_before = Table.read('eri6_1deg_2pass_dolphot_unbiased.parquet', format='parquet')
 with fits.open('ugali_euclid_stars_v2.fits') as hdul:
     ugali_data_before = Table.read(hdul)
 # DEFINE ALL THE MAGS AND DUST CORRECT
@@ -105,15 +112,17 @@ for band in ['Y','H','J']:
     mer_data_before[f'MAGERR_VIS_TO_{band}'] = fluxerr2magerr(mer_data_before[f'FLUX_VIS_TO_{band}_TEMPLFIT'], mer_data_before[f'FLUXERR_VIS_TO_{band}_TEMPLFIT'])
 
 
-# APPLY SQUARE CUT 4x4 ARCMIN
+# APPLY SPATIAL CUT - EITHER SQUARE OR CIRCLE
 l = 4 #arcmin
-#mer_data = radius_cut(mer_data_before, 'RIGHT_ASCENSION', 'DECLINATION', r/60)
-mer_data = square_cut(mer_data_before, 'RIGHT_ASCENSION', 'DECLINATION', l)
-#dolphot_data = radius_cut(dolphot_data_before, 'ra', 'dec', r/60)
-dolphot_data = square_cut(dolphot_data_before, 'ra', 'dec', l)
-ugali_data = square_cut(ugali_data_before, 'RA', 'DEC', l)
-#print(f'objects within {r} arcmin: ', len(mer_data),len(dolphot_data))
-print(f"objects within {l}'x{l}' cutout: mer = ", len(mer_data), ", dolphot = ", len(dolphot_data), ', ugali = ', len(ugali_data))
+r = 1 #deg
+mer_data = radius_cut(mer_data_before, 'RIGHT_ASCENSION', 'DECLINATION', r)
+#mer_data = square_cut(mer_data_before, 'RIGHT_ASCENSION', 'DECLINATION', l)
+dolphot_data = radius_cut(dolphot_data_before, 'ra', 'dec', r)
+#dolphot_data = square_cut(dolphot_data_before, 'ra', 'dec', l)
+#ugali_data = square_cut(ugali_data_before, 'RA', 'DEC', l)
+ugali_data = radius_cut(ugali_data_before, 'RA', 'DEC', r)
+print(f"objects within {r} deg: mer = ", len(mer_data), ", dolphot = ", len(dolphot_data), ', ugali = ', len(ugali_data))
+#print(f"objects within {l}'x{l}' cutout: mer = ", len(mer_data), ", dolphot = ", len(dolphot_data), ', ugali = ', len(ugali_data))
 #print(dolphot_data.colnames)
 #print(ugali_data.colnames)
 
@@ -128,8 +137,17 @@ mer_data = merge_col(mer_data, ugali_data, mer_ugali_indices, ugali_mer_indices,
 dolphot_data = merge_col(dolphot_data, ugali_data, dol_ugali_indices, ugali_dol_indices, 'PROB', 'UGALI_PROB')
 dolphot_data = merge_col(dolphot_data, ugali_data, dol_ugali_indices, ugali_dol_indices, 'RA', 'UGALI_RA')
 dolphot_data = merge_col(dolphot_data, ugali_data, dol_ugali_indices, ugali_dol_indices, 'DEC', 'UGALI_DEC')
-ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAG0_H', 'H0')
-ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAGERR_H', 'err_H')
+ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAG0_VIS_TO_H', 'MER_IH0')
+ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAG0_VIS_TO_J', 'MER_IJ0')
+ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAG0_J', 'MER_J0')
+ugali_data = merge_col(ugali_data, mer_data, ugali_mer_indices, mer_ugali_indices, 'MAG0_H', 'MER_H0')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'mag0tot_I', 'DOL_I0')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'err_I', 'DOL_err_I')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'mag0tot_J', 'DOL_J0')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'err_J', 'DOL_err_J')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'mag0tot_H', 'DOL_H0')
+ugali_data = merge_col(ugali_data, dolphot_data, ugali_dol_indices, dol_ugali_indices, 'err_H', 'DOL_err_H')
+print(ugali_data.colnames)
 '''
 try:
     assert np.array_equal(dolphot_data['ra'], dolphot_data['UGALI_RA'], equal_nan=True)
@@ -150,7 +168,7 @@ except:
 '''
 # CHECKING SPATIAL REGION
 #this plot looks weird, but the MER data is a giant 2 deg circle around the pixel,
-    #then it's cut down to 1 arcmin circle around center of Eri VI
+    #then it's cut down to 1 deg circle around center of Eri VI
 fig, axes = plt.subplots(2,2)
 axes[0,0].scatter(mer_data_before['RIGHT_ASCENSION'],mer_data_before['DECLINATION'], c='C1', s=5)
 axes[0,0].set(xlabel='RA', ylabel='Dec', title='MER before')
@@ -254,81 +272,183 @@ for band in ['I','J','H']:
     stars_mask &= (dolphot_data[f'mag_{band}']<99)
 dolphot_stars = dolphot_data[stars_mask]
 # DEFINE DUST CORRECTED MAGNITUDES AND ERRS
-dol_stars_I, dol_stars_I_err = dolphot_stars['mag0_I'], dolphot_stars['err_I']
-dol_stars_H, dol_stars_H_err = dolphot_stars['mag0_H'], dolphot_stars['err_H']
-dol_stars_J, dol_stars_J_err = dolphot_stars['mag0_J'], dolphot_stars['err_J']
+dol_stars_I, dol_stars_I_err = dolphot_stars['mag0tot_I'], dolphot_stars['err_I']
+dol_stars_H, dol_stars_H_err = dolphot_stars['mag0tot_H'], dolphot_stars['err_H']
+dol_stars_J, dol_stars_J_err = dolphot_stars['mag0tot_J'], dolphot_stars['err_J']
 # DOLPHOT STARS MATCHED TO MER
-dol_matched_mer = dolphot_stars[dolphot_stars['mer_object_id']!=0]
-print('Length of DOLPHOT with non-0 MER object ID = ', len(dolphot_stars[dolphot_stars['mer_object_id']!=0]))
-dol_matched_mer = join(dolphot_stars, mer_stars, keys_left='mer_object_id', keys_right='OBJECT_ID', join_type='inner')
-print('Length of matched on ID table', len(dol_matched_mer))
+dol_matched_mer1 = dolphot_stars[dolphot_stars['mer_object_id']!=0]
+print('Length of DOLPHOT with non-0 MER object ID = ', len(dol_matched_mer1))
+dol_matched_mer2 = join(dolphot_stars, mer_stars, keys_left='mer_object_id', keys_right='OBJECT_ID', join_type='inner')
+print('Length of matched on ID table', len(dol_matched_mer2))
+dol_matched_mer = dol_matched_mer2
 
 #print(dolphot_stars.colnames)
 #print(mer_stars.colnames)
 #print(dol_matched_mer.colnames)
-dolmer_I, dolmer_I_err = dol_matched_mer['mag0_I'], dol_matched_mer['err_I']
-dolmer_H, dolmer_H_err = dol_matched_mer['mag0_H'], dol_matched_mer['err_H']
-dolmer_J, dolmer_J_err = dol_matched_mer['mag0_J'], dol_matched_mer['err_J']
+match_dolI, match_dolI_err = dol_matched_mer['mag0tot_I'], dol_matched_mer['err_I']
+match_dolH, match_dolH_err = dol_matched_mer['mag0tot_H'], dol_matched_mer['err_H']
+match_dolJ, match_dolJ_err = dol_matched_mer['mag0tot_J'], dol_matched_mer['err_J']
+match_merIJ, match_merIJ_err = dol_matched_mer['MAG0_VIS_TO_J'], dol_matched_mer['MAGERR_VIS_TO_J']
+match_merIH, match_merIH_err = dol_matched_mer['MAG0_VIS_TO_H'], dol_matched_mer['MAGERR_VIS_TO_H']
+match_merH, match_merH_err = dol_matched_mer['MAG0_H'], dol_matched_mer['MAGERR_H']
+match_merJ, match_merJ_err = dol_matched_mer['MAG0_J'], dol_matched_mer['MAGERR_J']
 assert np.allclose(dol_matched_mer['UGALI_PROB_1'], dol_matched_mer['UGALI_PROB_2'], equal_nan=True)
 dol_matched_mer.rename_column('UGALI_PROB_1', 'UGALI_PROB')
 
-print(f"Number of selected stars within {l}'x{l}' cutout: mer = ", len(mer_stars), ", dolphot = ", len(dolphot_stars))
+print(f"Number of selected stars within {r} deg: mer = ", len(mer_stars), ", dolphot = ", len(dolphot_stars))
 
 
-# VIS - J ON X, VIS - H ON Y FOR ALL STARS WITHIN 4 ARCMIN CUTOUT
+# VIS - J ON X, VIS - H ON Y FOR ALL STARS WITHIN AREA
+from matplotlib.colors import ListedColormap
+teal_orange = ListedColormap(np.loadtxt('teal_orange.txt'), name='teal_orange')
+teal_r      = ListedColormap(np.loadtxt('teal_r.txt'),      name='teal_r')
+orange_r    = ListedColormap(np.loadtxt('orange_r.txt'),    name='orange_r')
 plt.style.use('plots.mplstyle')
-fig, axes = plt.subplots(1,2, figsize=(15,10))
-size = 50
+xmode = 'I-J' #'J-H' 
+ymode = 'I-H' #'I-J'
+xlim = (-1,1) #(-0.5,0.2)
+ylim = (-0.7,1) #(-0.5, 1.5)
+#plt.rcParams['text.usetex'] = True
+fig, axes = plt.subplots(1,2, figsize=(17,7))
+size = 20
+fs_t = 18
+fs_c = 22
+fs_l = 20
+for i in range(len(axes)):
+    axes[i].set_title('', fontsize=fs_t)
+    axes[i].set_xlabel('', fontsize=fs_l)
+    axes[i].set_ylabel('', fontsize=fs_l)
 mercolor = '#d84727'
 paler_mercolor = '#deb49e'
 pale_mercolor = '#df9877'
 greyish = '#d6d1ca'
-mer_cmap = LinearSegmentedColormap.from_list('mycmap', [greyish, paler_mercolor, pale_mercolor, '#ef7b45', '#ea6e3e', mercolor,'#a01800'])
+#other color '#ef7b45', 
+mer_cmap = LinearSegmentedColormap.from_list('mycmap', [pale_mercolor, '#ea6e3e', mercolor,'#a01800'])
 dolcolor = '#042a2b'
 pale_dolcolor = '#96cfdb'
 paler_dolcolor = '#cdedf6'
-dol_cmap = LinearSegmentedColormap.from_list('mycmap', [greyish, paler_dolcolor, pale_dolcolor, '#5eb1bf', '#48909a', dolcolor])
-def norm_prob(data): return 0.2 + 0.8 * data['UGALI_PROB'] 
+dol_cmap = LinearSegmentedColormap.from_list('mycmap', [pale_dolcolor, '#5eb1bf', '#48909a', dolcolor])
 
-#axes 1: mer stars
-ax0 = axes[0].scatter(mer_stars_IJ - mer_stars_J, mer_stars_IH - mer_stars_H,
-                      c=mer_stars['UGALI_PROB'], cmap=mer_cmap, 
-                      s=size)
-axes[0].set(xlabel='$I_E - J_E$',ylabel='$I_E - H_E$', 
-            title=f'MER stars ({len(mer_stars)})')#\ncolor selection, plp>0.05, detection I, J, H\n({len(mer_stars_IJ)} stars)')
-#axes 2: dolphot stars with a mer match outline
-axes[1].scatter(dol_stars_I - dol_stars_J, dol_stars_I - dol_stars_H,
-                c=dolphot_stars['UGALI_PROB'], cmap=dol_cmap,
-                s=size,
+def mer_plot_wmask(masks, axes, data=dol_matched_mer, title=f'Matched stars MER photometry'):
+    if len(masks)==0:
+        masks = [(data['MAG0_H']<99)]
+    bandy2 = ymode[2]
+    if ymode[0]=='I':
+        bandy1=f'VIS_TO_{bandy2}'
+    else:
+        bandy1 = ymode[0]
+    bandx2 = xmode[2]
+    if xmode[0]=='I':
+        bandx1=f'VIS_TO_{bandx2}'
+    else:
+        bandx1 = xmode[0]
+    for mask in masks:
+        ax0 = axes[0].scatter(data[f'MAG0_{bandx1}'][mask] - data[f'MAG0_{bandx2}'][mask],
+                              data[f'MAG0_{bandy1}'][mask] - data[f'MAG0_{bandy2}'][mask],
+                              c=data['UGALI_PROB'][mask], cmap=mer_cmap, 
+                              s=size, vmin=0, vmax=1)
+    axes[0].set(xlabel=f'${xmode[0]}_E - {xmode[2]}_E$', ylabel=f'${ymode[0]}_E - {ymode[2]}_E$', xlim = xlim, ylim = ylim,
+                title=title)
+    cbar = fig.colorbar(ax0, ax=axes[0], label='$p_{ugali}$')
+    cbar.set_label('$p_{ugali}$', fontsize=fs_c)
+def dol_plot_wmask(masks, axes, data=dol_matched_mer, title=f'Matched stars DOLPHOT photometry'):
+    if len(masks)==0:
+        masks = [(data['mag0tot_H']<99)]
+    for mask in masks:
+        ax1 = axes[1].scatter(data[f'mag0tot_{xmode[0]}'][mask] - data[f'mag0tot_{xmode[2]}'][mask],
+                              data[f'mag0tot_{ymode[0]}'][mask] - data[f'mag0tot_{ymode[2]}'][mask],
+                              c = data['UGALI_PROB'][mask], cmap=dol_cmap,
+                              s=size, vmin=0, vmax=1)
+    axes[1].set(xlabel=f'${xmode[0]}_E - {xmode[2]}_E$', ylabel=f'${ymode[0]}_E - {ymode[2]}_E$', xlim = xlim, ylim = ylim,
+                title = title)
+    cbar = fig.colorbar(ax1, ax=axes[1], label='$p_{ugali}$')
+    cbar.set_label('$p_{ugali}$', fontsize=fs_c)
+'''
+ax0 = axes[0].scatter(mer_stars_IJ[low_ugali_mask] - mer_stars_J[low_ugali_mask],
+                      mer_stars_IH[low_ugali_mask] - mer_stars_H[low_ugali_mask],
+                      c=mer_stars['UGALI_PROB'][low_ugali_mask], cmap=mer_cmap, 
+                      s=size, vmin=0, vmax=1)
+ax0 = axes[0].scatter(mer_stars_IJ[high_ugali_mask] - mer_stars_J[high_ugali_mask],
+                      mer_stars_IH[high_ugali_mask] - mer_stars_H[high_ugali_mask],
+                      c=mer_stars['UGALI_PROB'][high_ugali_mask], cmap=mer_cmap, 
+                      s=size, vmin=0, vmax=1)
+ax0 = axes[0].scatter(match_merIJ[high_ugali_mask] - match_merJ[high_ugali_mask],
+                      match_merJ[high_ugali_mask] - match_merH[high_ugali_mask],
+                      c=dol_matched_mer['UGALI_PROB'][high_ugali_mask], cmap=mer_cmap, 
+                      s=size, vmin=0, vmax=1)
+axes[0].set(xlabel='$I_E - J_E$',ylabel='$J_E - H_E$', xlim = xlim, ylim = ylim,
+            title=f'Matched stars MER photometry')#stars ({len(mer_stars)})')#\ncolor selection, plp>0.05, detection I, J, H\n({len(mer_stars_IJ)} stars)')
+axes[1].scatter(dol_stars_I[all_low_ugali_mask] - dol_stars_J[all_low_ugali_mask],
+                dol_stars_I[all_low_ugali_mask] - dol_stars_H[all_low_ugali_mask],
+                c=dolphot_stars['UGALI_PROB'][all_low_ugali_mask], cmap=dol_cmap,
+                s=size, vmin=0, vmax=1)
+ax1 = axes[1].scatter(match_dolI[match_low_ugali_mask] - match_dolJ[match_low_ugali_mask],
+                      match_dolJ[match_low_ugali_mask] - match_dolH[match_low_ugali_mask],
+                      c = dol_matched_mer['UGALI_PROB'][match_low_ugali_mask], cmap=dol_cmap,
+                      s=size+10, linewidths=1, vmin=0, vmax=1)
+axes[1].scatter(dol_stars_I[all_high_ugali_mask] - dol_stars_J[all_high_ugali_mask],
+                dol_stars_I[all_high_ugali_mask] - dol_stars_H[all_high_ugali_mask],
+                c=dolphot_stars['UGALI_PROB'][all_high_ugali_mask], cmap=dol_cmap,
+                s=size, vmin=0, vmax=1,
                 label='All DOLPHOT stars')
-ax1 = axes[1].scatter(dolmer_I - dolmer_J, dolmer_I - dolmer_H,
-                      c = dol_matched_mer['UGALI_PROB'], cmap=dol_cmap, edgecolors=mercolor,
-                      s=size+10, linewidths=1, label='DOLPHOT stars matched with MER')
-axes[1].set(xlabel='$I_E - J_E$',ylabel='$I_E - H_E$',
-            title = f'DOLPHOT ({len(dolphot_stars)})') #\nstar_complete, detection I, J, H\n({len(dol_stars_I)} stars)')
-#add isochrone in vis-j, vis-h space
+ax1 = axes[1].scatter(match_dolI[match_high_ugali_mask] - match_dolJ[match_high_ugali_mask],
+                      match_dolJ[match_high_ugali_mask] - match_dolH[match_high_ugali_mask],
+                      c = dol_matched_mer['UGALI_PROB'][match_high_ugali_mask], cmap=dol_cmap,
+                      s=size, linewidths=1, vmin=0, vmax=1)
+axes[1].set(xlabel='$I_E - J_E$',ylabel='$J_E - H_E$', xlim = xlim, ylim = ylim,
+            title = f'Matched stars DOLPHOT photometry')# ({len(dolphot_stars)})') #\nstar_complete, detection I, J, H\n({len(dol_stars_I)} stars)')
+'''
+
+#add isochrone in vis-j, j-h space
 Z = 0.0001
 age = 12.0
 dist_mod = 21.63
-iso1 = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
+if xmode[0]=='I':
+    bandx1='VIS'
+else:
+    bandx1=xmode[0]
+bandx2=xmode[2]
+if ymode[0]=='I':
+    bandy1 = 'VIS'
+else:
+    bandy1=ymode[0]
+bandy2=ymode[2]
+isoy = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
                             survey='mixed',
-                            band_1= 'VIS',
-                            band_2= 'J')
-iso2 = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
+                            band_1= bandy1,
+                            band_2= bandy2)
+isox = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
                             survey='mixed',
-                            band_1= 'VIS',
-                            band_2= 'H')
-iso_plot(iso1, iso2, axes[0], label=f'Marigo2017 isochrone\nage={age} Gyr, Z={Z}, $(m-M)_0$={dist_mod}')
-iso_plot(iso1, iso2, axes[1])
-axes[0].legend()
-cbar = fig.colorbar(ax0, ax=axes[0], label='$p_{ugali}$')
-cbar.set_label('$p_{ugali}$', fontsize=16)
-axes[1].legend()
-cbar = fig.colorbar(ax1, ax=axes[1], label='$p_{ugali}$')
-cbar.set_label('$p_{ugali}$', fontsize=16)
+                            band_1= bandx1,
+                            band_2= bandx2)
+iso_plot(isox, isoy, axes[0], label=f'Marigo2017 isochrone\nage={age} Gyr, Z={Z}, $(m-M)_0$={dist_mod}')
+iso_plot(isox, isoy, axes[1])
+#axes 1: mer stars
+low_ugali_mask = (dol_matched_mer['UGALI_PROB'] <= 0.2)
+high_ugali_mask = (dol_matched_mer['UGALI_PROB'] > 0.2)
+mer_plot_wmask([low_ugali_mask, high_ugali_mask], axes, data=dol_matched_mer)
+leg = axes[0].legend()
+#axes 2: dolphot stars
+low_ugali_mask = (dol_matched_mer['UGALI_PROB'] <= 0.2)
+high_ugali_mask = (dol_matched_mer['UGALI_PROB'] > 0.2)
+dol_plot_wmask([low_ugali_mask, high_ugali_mask], axes, data=dol_matched_mer)
+'''
+leg = axes[1].legend()
+for h, text in zip(leg.legend_handles, leg.get_texts()):
+    if "DOLPHOT" in text.get_text():
+        h.set_array(None) 
+        h.set_facecolor(dolcolor)
+        h.set_edgecolor(dolcolor)
+        h.set_sizes([size])
+    if "MER" in text.get_text():
+        h.set_array(None)
+        h.set_facecolor(dolcolor)
+        h.set_edgecolor(mercolor)
+        h.set_sizes([size])
+'''
 #fig.suptitle(f"MER- vs DOLPHOT-selected stars within {l}'x{l}' cutout")
 plt.tight_layout(pad=1.12)
-fig.savefig('mer_dolphot_VIS_J_v_VIS_H')
+fig.savefig(f'mer_dolphot_{ymode[0]}_{ymode[2]}_v_{xmode[0]}_{xmode[2]}')
 plt.close(fig=fig)
 
 #note: for the stellar selection used VIS_TO_H,
@@ -337,80 +457,109 @@ plt.close(fig=fig)
 #question: ugali stars don't seem to match up 
 
 
-# NEXT, VIS - J ON X, VIS - H ON Y FOR UGALI STARS
-fig, axes = plt.subplots(1,2, figsize=(15,10))
+# NEXT, VIS - J ON X, VIS - H ON Y FOR HIGH I SNR AND UGALI STARS
+fig, axes = plt.subplots(1,2, figsize=(16,8))
+for i in range(len(axes)):
+    axes[i].set_title('', fontsize=fs_t)
+    axes[i].set_xlabel('', fontsize=fs_l)
+    axes[i].set_ylabel('', fontsize=fs_l)
+# first, add isochrone from previous plot
+iso_plot(isox, isoy, axes[0], label=f'Marigo2017 isochrone\nage={age} Gyr, Z={Z}, $(m-M)_0$={dist_mod}')
+iso_plot(isox, isoy, axes[1])
+
+snr = 50
 ugali_inbox = square_cut(ugali_data, 'RA', 'DEC', l)
-
-# first, add isochrone in vis-j, vis-h space
-Z = 0.0001
-age = 12.0
-dist_mod = 21.63
-iso1 = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
-                            survey='mixed',
-                            band_1= 'VIS',
-                            band_2= 'J')
-iso2 = isochrone.Isochrone(age=age, metallicity=Z, distance_modulus=dist_mod,
-                            survey='mixed',
-                            band_1= 'VIS',
-                            band_2= 'H')
-iso_plot(iso1, iso2, axes[0], label=f'Marigo2017 isochrone\nage={age} Gyr, Z={Z}, $(m-M)_0$={dist_mod}')
-iso_plot(iso1, iso2, axes[1])
-
+ugali_candidates = ugali_inbox[ugali_inbox['PROB']>0.05]
 #axes 1: mer stars
-snr = 100
-snrmask0 = (mer_stars_J/mer_stars_J_err > snr) & (mer_stars_H/mer_stars_H_err > snr) #(mer_stars_IJ/mer_stars_IJ_err > snr)
-ax0 = axes[0].scatter(mer_stars_IJ[snrmask0] - mer_stars_J[snrmask0],
-                      mer_stars_IH[snrmask0] - mer_stars_H[snrmask0],
-                      c=mer_stars['UGALI_PROB'][snrmask0], cmap=mer_cmap, 
-                      s=size, label='MER stars')
-axes[0].scatter(ugali_inbox['I0'] - ugali_inbox['J0'],
-                ugali_inbox['I0'] - ugali_inbox['H0'],
-                c=ugali_data['PROB'], cmap=mer_cmap, 
-                s=size, marker='x', label='Ugali objects')
-axes[0].set(xlabel='$I_E - J_E$',ylabel='$I_E - H_E$', 
-            title=f'MER stars I SNR > {snr} ({len(mer_stars[snrmask0])})')#\ncolor selection, plp>0.05, detection I, J, H, & I SNR > {snr}\n({len(mer_stars_IJ[snrmask0])} stars)')
+snrmask0 = (match_merIJ/match_merIJ_err > snr)
+print(len(match_merIJ), len(match_merIJ[snrmask0]))
+#axes 1: mer stars
+mer_plot_wmask([low_ugali_mask & snrmask0, high_ugali_mask & snrmask0], axes, data=dol_matched_mer, title=f'Matched stars with MER $I_E$ SNR > {snr}')
+bandx1=xmode[0]
+bandx2=xmode[2]
+if xmode[0]=='I':
+    bandx1 = f'I{xmode[2]}'
+bandy1=ymode[0]
+bandy2=ymode[2]
+if ymode[0]=='I':
+    bandy1 = f'I{ymode[2]}'
+ax0 = axes[0].scatter(ugali_candidates[f'MER_{bandx1}0'] - ugali_candidates[f'MER_{bandx2}0'],
+                      ugali_candidates[f'MER_{bandy1}0'] - ugali_candidates[f'MER_{bandy2}0'],
+                      c=ugali_candidates['PROB'], cmap=mer_cmap, 
+                      s=size+10, marker='x', label=r"All ugali candidates within 4'x4' cutout", vmin=0, vmax=1)
+#axes 2: dolphot stars
+snrmask1 = (dol_matched_mer['snr_I'] > snr)
+dol_plot_wmask([low_ugali_mask & snrmask1, high_ugali_mask & snrmask1], axes, data=dol_matched_mer, title = f'Matched stars with DOLPHOT $I_E$ SNR > {snr}')
+ax1 = axes[1].scatter(ugali_candidates[f'DOL_{xmode[0]}0'] - ugali_candidates[f'DOL_{xmode[2]}0'],
+                      ugali_candidates[f'DOL_{ymode[0]}0'] - ugali_candidates[f'DOL_{ymode[2]}0'],
+                      c=ugali_candidates['PROB'], cmap=dol_cmap, 
+                      s=size+10, marker='x', label=r"All ugali candidates within 4'x4' cutout", vmin=0, vmax=1)
+
+'''
+axes[1].set(xlabel='$I_E - J_E$',ylabel='$I_E - H_E$', xlim=xlim, ylim=ylim,
+            title = f'Matched stars with DOLPHOT $I_E$ SNR > {snr}')# ({len(dolphot_stars[snrmask1a])})') #\nstar_complete, detection I, J, H,  & I SNR > {snr}\n({len(dol_stars_I[snrmask1a])} stars)')
+axes[0].set(xlabel='$I_E - J_E$',ylabel='$J_E - H_E$', xlim=xlim, ylim=ylim,
+            title=f'Matched stars with MER $I_E$ SNR > {snr}') #({len(mer_stars[snrmask0])})')#\ncolor selection, plp>0.05, detection I, J, H, & I SNR > {snr}\n({len(mer_stars_IJ[snrmask0])} stars)')
 #axes 2: dolphot stars with a mer match outline
 snrmask1a = (dolphot_stars['snr_I'] > snr)
-snrmask1b = (dol_matched_mer['snr_I'] > snr)
-axes[1].scatter(dol_stars_I[snrmask1a] - dol_stars_J[snrmask1a],
-                dol_stars_I[snrmask1a] - dol_stars_H[snrmask1a],
-                c=dolphot_stars['UGALI_PROB'][snrmask1a], cmap=dol_cmap,
-                s=size, label='All DOLPHOT stars')
-ax1 = axes[1].scatter(dolmer_I[snrmask1b] - dolmer_J[snrmask1b],
-                      dolmer_I[snrmask1b] - dolmer_H[snrmask1b],
-                      c = dol_matched_mer['UGALI_PROB'][snrmask1b], cmap=dol_cmap, edgecolors=mercolor,
-                      s=size+10, linewidths=1, label='DOLPHOT stars matched with MER')
-axes[1].scatter(ugali_inbox['I0'] - ugali_inbox['J0'],
-                ugali_inbox['I0'] - ugali_inbox['H0'],
-                c=ugali_inbox['PROB'], cmap=dol_cmap, 
-                s=size, marker='x', label='Ugali objects')
-axes[1].set(xlabel='$I_E - J_E$',ylabel='$I_E - H_E$',
-            title = f'DOLPHOT stars I SNR > {snr} ({len(dolphot_stars[snrmask1a])})') #\nstar_complete, detection I, J, H,  & I SNR > {snr}\n({len(dol_stars_I[snrmask1a])} stars)')
+ax0 = axes[0].scatter(match_merIJ[snrmask0 & low_ugali_mask] - match_merJ[snrmask0 & low_ugali_mask],
+                      match_merJ[snrmask0 & low_ugali_mask] - match_merH[snrmask0 & low_ugali_mask],
+                      c=dol_matched_mer['UGALI_PROB'][snrmask0 & low_ugali_mask], cmap=mer_cmap, 
+                      s=size, vmin=0, vmax=1)
+axes[0].scatter(match_merIJ[snrmask0 & high_ugali_mask] - match_merJ[snrmask0 & high_ugali_mask],
+                match_merJ[snrmask0 & high_ugali_mask] - match_merH[snrmask0 & high_ugali_mask],
+                c=dol_matched_mer['UGALI_PROB'][snrmask0 & high_ugali_mask], cmap=mer_cmap, 
+                s=size, vmin=0, vmax=1)
+axes[1].scatter(dol_stars_I[snrmask1a & all_low_ugali_mask] - dol_stars_J[snrmask1a & all_low_ugali_mask],
+                dol_stars_I[snrmask1a & all_low_ugali_mask] - dol_stars_H[snrmask1a & all_low_ugali_mask],
+                c=dolphot_stars['UGALI_PROB'][snrmask1a & all_low_ugali_mask], cmap=dol_cmap,
+                s=size, vmin=0, vmax=1)
+ax1 = axes[1].scatter(match_dolI[snrmask1b & match_low_ugali_mask] - match_dolJ[snrmask1b & match_low_ugali_mask],
+                      match_dolJ[snrmask1b & match_low_ugali_mask] - match_dolH[snrmask1b & match_low_ugali_mask],
+                      c = dol_matched_mer['UGALI_PROB'][snrmask1b & match_low_ugali_mask], cmap=dol_cmap,
+                      s=size, linewidths=1, vmin=0, vmax=1)
+axes[1].scatter(dol_stars_I[snrmask1a & all_high_ugali_mask] - dol_stars_J[snrmask1a & all_high_ugali_mask],
+                dol_stars_I[snrmask1a & all_high_ugali_mask] - dol_stars_H[snrmask1a & all_high_ugali_mask],
+                c=dolphot_stars['UGALI_PROB'][snrmask1a & all_high_ugali_mask], cmap=dol_cmap,
+                s=size, label='All DOLPHOT stars', vmin=0, vmax=1)
+axes[1].scatter(match_dolI[snrmask1b & match_high_ugali_mask] - match_dolJ[snrmask1b & match_high_ugali_mask],
+                match_dolJ[snrmask1b & match_high_ugali_mask] - match_dolH[snrmask1b & match_high_ugali_mask],
+                c = dol_matched_mer['UGALI_PROB'][snrmask1b & match_high_ugali_mask], cmap=dol_cmap,
+                s=size, linewidths=1, label='DOLPHOT-MER matched stars', vmin=0, vmax=1)
+'''
 
-leg = axes[0].legend()
+leg = axes[0].legend(loc='upper left')
 for h, text in zip(leg.legend_handles, leg.get_texts()):
-    if text.get_text() == 'Ugali objects':
-        h.set_facecolor(mercolor)      # pick any visible color
-        #h.set_edgecolor(mercolor)
+    if "ugali" in text.get_text().lower():
+        h.set_array(None)
+        h.set_color(mercolor)
+        #h.set_marker("x")
         h.set_sizes([size])
-    if text.get_text() == 'MER stars':
-        h.set_facecolor(mercolor)      # pick any visible color
-        #h.set_edgecolor(mercolor)
+    elif "MER" in text.get_text():
+        h.set_facecolor(mercolor)      
+        h.set_edgecolor(mercolor)
+        #h.set_marker("o")
         h.set_sizes([size])
-cbar = fig.colorbar(ax0, ax=axes[0], label='$p_{ugali}$')
-cbar.set_label('$p_{ugali}$', fontsize=16)
-
-leg = axes[1].legend()
+leg = axes[1].legend(loc='upper left')
 for h, text in zip(leg.legend_handles, leg.get_texts()):
-    h.set_facecolor(dolcolor)      # pick any visible color
-    #h.set_edgecolor(dolcolor)
-    h.set_sizes([size])
-cbar = fig.colorbar(ax1, ax=axes[1], label='$p_{ugali}$')
-cbar.set_label('$p_{ugali}$', fontsize=16)
-
+    if "ugali" in text.get_text().lower():
+        h.set_array(None)
+        h.set_color(dolcolor)
+        #h.set_marker("x")
+        h.set_sizes([size])
+    else:
+        h.set_array(None) 
+        h.set_facecolor(dolcolor)
+        h.set_edgecolor(dolcolor)
+        h.set_sizes([size])
+    #elif "MER" in text.get_text():
+    #    h.set_array(None)
+    #    h.set_facecolor(dolcolor)
+    #    h.set_edgecolor(mercolor)
+    #    h.set_sizes([size])
 #fig.suptitle(f"MER- vs DOLPHOT-selected stars within {l}'x{l}' cutout")
 plt.tight_layout(pad=1.12)
-fig.savefig('mer_dolphot_highsnr_ugali_VIS_J_v_VIS_H')
+fig.savefig(f'mer_dolphot_highsnr_ugali_{ymode[0]}_{ymode[2]}_v_{xmode[0]}_{xmode[2]}')
 plt.close(fig=fig)
 
 #note: for the stellar selection used VIS_TO_H,
@@ -419,16 +568,16 @@ plt.close(fig=fig)
 
 
 # 2D HISTOGRAMS FOR PETER
-dol_vis_mag = dol_matched_mer['mag0_I']
-dol_j_mag = dol_matched_mer['mag0_J']
-dol_h_mag = dol_matched_mer['mag0_H']
+dol_vis_mag = dol_matched_mer['mag0tot_I']
+dol_j_mag = dol_matched_mer['mag0tot_J']
+dol_h_mag = dol_matched_mer['mag0tot_H']
 dol_v_min_j = dol_vis_mag - dol_j_mag
-mer_vis_mag = dol_matched_mer['MAG0_VIS_TO_H']
+mer_vis_mag = dol_matched_mer['MAG0_VIS_TO_J']
 mer_j_mag = dol_matched_mer['MAG0_J']
 mer_h_mag = dol_matched_mer['MAG0_H']
 mer_v_min_j = mer_vis_mag - mer_j_mag
 
-b = 20
+'''
 # CHOICE 1: MESH
 fig, axes = plt.subplots(2,2, figsize=(15,10), layout="constrained")
 vmax = 3 #int(counts.max())
@@ -443,23 +592,36 @@ for i, ax in enumerate(axes.flatten()):
     ax.set(xlabel = 'DOLPHOT $I_E$', ylabel=y_label_list[i])
 
 cbar = fig.colorbar(h, ax=axes, ticks=np.arange(0, vmax + 1), label='Stellar Sample Number Counts')
+fig.suptitle('DOLPHOT mag0tot_band and MER TEMPLFIT')
 fig.savefig('try_mer_dolphot_stars_photometrymesh')
 plt.close(fig=fig)
-
+'''
 # CHOICE 2: HISTOGRAM
-fig, axes = plt.subplots(2,2, figsize=(15,10), layout="constrained")
-h = axes[0,0].hist2d(dol_vis_mag, mer_vis_mag - dol_vis_mag, bins=b)
-axes[0,0].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER $I_E$ (VIS_TO_H) - DOLPHOT $I_E$')
-axes[0,1].hist2d(dol_vis_mag, mer_j_mag - dol_j_mag, bins=b)
-axes[0,1].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $J_E$')
-axes[1,0].hist2d(dol_vis_mag, mer_h_mag - dol_h_mag, bins=b)
-axes[1,0].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $H_E$')
-axes[1,1].hist2d(dol_vis_mag, mer_v_min_j - dol_v_min_j, bins=b)
-axes[1,1].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $I_E$ - $J_E$')
+b = 75
+min_color = 0
+vmin = 0
+vmax = 160
+xlimits=(19.5,26.5)
+ylimits=(-0.5,0.5)
+fig, axes = plt.subplots(1,3, figsize=(20,5), layout="constrained")
+h = axes[0].hist2d(dol_vis_mag, mer_vis_mag - dol_vis_mag, bins=b, range=[[xlimits[0],xlimits[1]],[ylimits[0], ylimits[1]]],
+                   cmin=min_color, norm=mpl.colors.LogNorm(), cmap=orange_r)
+axes[0].plot(np.linspace(xlimits[0],xlimits[1],20),np.linspace(0,0,20), ls='--', lw=2, c=dolcolor)
+axes[0].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER $I_E$ - DOLPHOT $I_E$', xlim=xlimits, ylim=ylimits)#, yscale='log')
+axes[1].hist2d(dol_vis_mag, mer_j_mag - dol_j_mag, bins=b, range=[[xlimits[0],xlimits[1]],[ylimits[0], ylimits[1]]],
+               cmin=min_color, norm=mpl.colors.LogNorm(), cmap=orange_r)
+axes[1].plot(np.linspace(xlimits[0],xlimits[1],20),np.linspace(0,0,20), ls='--', lw=2, c=dolcolor)
+axes[1].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $J_E$', xlim=xlimits, ylim=ylimits) #, yscale='log')
+#axes[1,0].hist2d(dol_vis_mag, mer_h_mag - dol_h_mag, bins=b+20, cmin=min_color, norm=mpl.colors.LogNorm(), cmap=mpl.cm.plasma)
+#axes[1,0].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $H_E$', xlim=xlimits, ylim=ylimits) #, yscale='log')
+axes[2].hist2d(dol_vis_mag, mer_v_min_j - dol_v_min_j, bins=b, range=[[xlimits[0],xlimits[1]],[ylimits[0], ylimits[1]]],
+               cmin=min_color, norm=mpl.colors.LogNorm(), cmap=orange_r)
+axes[2].plot(np.linspace(xlimits[0],xlimits[1],20),np.linspace(0,0,20), ls='--', lw=2, c=dolcolor)
+axes[2].set(xlabel = 'DOLPHOT $I_E$', ylabel='MER - DOLPHOT $I_E$ - $J_E$', xlim=xlimits, ylim=ylimits)#, yscale='log')
 #fig.subplots_adjust(right=0.8)
 #cbar_ax = fig.add_axes([0.85, 0.15, 0.05, 0.7])
 fig.colorbar(h[3], ax=axes, shrink=0.8, pad=0.02, label='Stellar Sample Number Counts')
 #plt.tight_layout()
-#fig.suptitle(f"Photometry of MER- + DOLPHOT-matched stars within {l}'x{l}' cutout")
+#fig.suptitle('DOLPHOT mag0tot_band and MER TEMPLFIT. MER I = VIS_TO_J')
 fig.savefig('mer_dolphot_stars_photometryhist')
 plt.close(fig=fig)
