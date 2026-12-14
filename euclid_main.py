@@ -156,7 +156,7 @@ for distance_modulus in distance_mod_array:
                                                        SearchRegion,
                                                        age=12.0, Z=0.0002, 
                                                        save_graph=False)
-
+    non_iso_stars = Stars.apply_mask(~iso_sel)
 #     ## need fracdet eventually, but not prioritizing for now
     
     search_output = search_tools.search_by_distance(Stars.survey, SearchRegion, distance_modulus, iso_sel, 
@@ -172,7 +172,7 @@ for distance_modulus in distance_mod_array:
         continue
     for i in range(peak_number):
         #ra_peak, dec_peak, r_peak, sig_peak, distance_modulus, n_obs_peak, n_obs_half_peak, n_model_peak = results_transpose[i]
-        Peak_i = DataObjects.Peak(one_peak_per_row[i], hist, hist_smooth, iso_stars, iso, SearchRegion)
+        Peak_i = DataObjects.Peak(one_peak_per_row[i], hist, hist_smooth, iso_stars, non_iso_stars, iso, SearchRegion)
         stars_within_radius = Peak_i.stars_within_the_radius(scale=1.2, set_attr = True)
         if len(stars_within_radius.data)<=1:
             continue
@@ -238,29 +238,28 @@ for Peak in Peaks:
     print(f'{Peak.sig} sigma; (RA, Dec, d) = ({Peak.ra} deg, {Peak.dec} deg, {Peak.distance} kpc); r = {Peak.r} deg; mu = {Peak.distance_modulus} mag')
     print(Peak.samesig_duplicates)
     
-    background_r = 0.5 #deg
-    near_r = 4/60 #4 arcmin->deg
     background_color = '#6592b4'
     isochrone_color = '#792017'
     radius_color = '#b98233'
     Peak.member_candidates.color = radius_color
-    iso_background_stars = Peak.stars_within_the_radius(starsData=Peak.iso_stars, r=background_r, set_attr = False)
-    iso_background_stars.label = f'Isochrone-filtered stars within {background_r} deg'
+    background_r = 20.5/60 #deg
+    iso_background_stars = Peak.stars_within_the_radius(starsData=Peak.iso_stars, outer_r=background_r, set_attr = False)
+    iso_background_stars.label = f'Isochrone-filtered stars within {background_r*60} arcmin'
     iso_background_stars.color = isochrone_color
-    all_background_stars = Peak.stars_within_the_radius(starsData=Stars, r=background_r, set_attr = False)
-    all_background_stars.label = f'All stars within {background_r} deg'
+    iso_background_stars.r_arcmin = background_r*60
+    noniso_background_stars = Peak.stars_within_the_radius(starsData=Peak.noniso_stars, outer_r=background_r, set_attr = False)
+    noniso_background_stars.label = f'Non-filtered stars within {background_r*60} arcmin'
+    noniso_background_stars.color = background_color
+    noniso_background_stars.r_arcmin = background_r*60
+    all_background_stars = Peak.stars_within_the_radius(starsData=Stars, outer_r=background_r, set_attr = False)
+    all_background_stars.label = f'All stars within {background_r*60} arcmin'
     all_background_stars.color = background_color
-    iso_near_stars = Peak.stars_within_the_radius(starsData=Peak.iso_stars, r=near_r, set_attr = False)
-    iso_near_stars.label = f'Isochrone-filtered stars within {near_r} deg'
-    iso_near_stars.color = isochrone_color
-    all_near_stars = Peak.stars_within_the_radius(starsData=Stars, r=near_r, set_attr = False)
-    all_near_stars.label = f'All stars within {near_r} deg'
-    all_near_stars.color = background_color
+    all_background_stars.r_arcmin = background_r*60
 
-    Peak.diagnostic_plots(iso_background_stars, all_background_stars, iso_near_stars, all_near_stars,
-                          background_r, SearchRegion,
-                          plots_dir, data_dir, 
-                          preload=False, save=True, cutouts=False)  
+    Peak.diagnostic_plots(iso_background_stars, noniso_background_stars, all_background_stars,
+                          SearchRegion,
+                          save_dir, data_dir, 
+                          preload=False, save=True, cutouts=True)  
 
     if len(stars_within_radius.data)<=1:
         #if type(stars_within_radius)==DataObjects.Data:

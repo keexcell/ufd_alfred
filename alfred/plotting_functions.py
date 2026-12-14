@@ -52,7 +52,7 @@ except:
 radius_color = '#b98233'
 background_color = '#6592b4'
 isochrone_color = '#792017'
-def candidates_v_background(Peak, background_stars, ax = None, legend=True, colorbar=True, width=0.0002):
+def candidates_v_background(Peak, iso_stars, background_stars, ax = None, legend=True, colorbar=True, width=0.0001):
     '''
     Plots a scatterplot and histogram in RA v Dec space of:
         Peak's member candidate stars
@@ -70,7 +70,7 @@ def candidates_v_background(Peak, background_stars, ax = None, legend=True, colo
         whether to display legend describing which are the stars, center, and radius outline
     colorbar : optional, default True
         whether to display histogram colorbar
-    width : optional, default 0.0002, else must be another float
+    width : optional, default 0.0001, else must be another float
         width of the aperture annulus line 
     
     Returns
@@ -85,18 +85,20 @@ def candidates_v_background(Peak, background_stars, ax = None, legend=True, colo
     #                cmap='viridis', alpha=0.5, bins=25, 
     #              range = [[x_lim[0],x_lim[1]],[y_lim[0], y_lim[1]]])
     print('background and iso stars scatter plot')
-    ax.scatter(background_stars.ra, background_stars.dec, s=5, c=background_color, label='Background stars')
+    ax.scatter(background_stars.ra, background_stars.dec, s=10, c=background_stars.color, label='Non-filtered stars')
     #if type(Peak.member_candidates)==type(background_stars):
     #    ax.scatter(Peak.member_candidates.ra, Peak.member_candidates.dec,
     #               s=50, facecolors='none', edgecolors='r',
     #               label='Candidate member stars')
-    ax.scatter(Peak.iso_stars.ra, Peak.iso_stars.dec, s=15, c=isochrone_color, label='Isochrone-filtered stars')
+    ax.scatter(iso_stars.ra, iso_stars.dec, s=20, c=iso_stars.color, label='Isochrone-filtered stars')
     ax.scatter(Peak.ra, Peak.dec,
                marker='x',c=radius_color,
-               label=f'Peak center and aperature radius outline')
+               label=f'Peak center and radius')
     radius = Annulus((Peak.ra, Peak.dec),Peak.r, width, color=radius_color, ls='--')
     ax.add_artist(radius)
-    ax.set(xlabel='RA (deg)', ylabel='Dec (deg)', title='Peak member candidates vs background stars')
+    ax.set(xlim=x_lim, ylim=y_lim,
+           xlabel='RA (deg)', ylabel='Dec (deg)',
+           title='Peak member candidates vs background stars')
     ax.invert_xaxis()
     if legend==True:
         ax.legend(loc='upper right', bbox_to_anchor=(1,1))
@@ -234,13 +236,21 @@ def saveEuclidCutout(output_file, ra, dec, cutout_radius=120, method='ESA'):
     print(file_path)
     # Step 2: Get cutout
     cutout_radius = cutout_radius * u.arcsec
-    Euclid.get_cutout(
-        file_path=file_path,
-        coordinate=coord,
-        radius=cutout_radius, 
-        output_file=output_file,
-        verbose=True,
-	)
+    print(astroquery.__version__)
+    print(inspect.signature(Euclid.get_cutout))
+    try:
+        out = Euclid.get_cutout(
+            file_path=file_path,
+            coordinate=coord,
+            radius=cutout_radius, 
+            output_file=output_file,
+            verbose=True,
+	    )
+        print('get cutout returned: ', out)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        raise
+    print(os.path.exists(output_file), os.path.getsize(output_file) if os.path.exists(output_file) else None)
 
 def plotCutout(in_filename, title, Peak=None,
                rotate_ax=False, flip_x=False, ralim=None, declim=None,
@@ -330,7 +340,7 @@ def plotCutout(in_filename, title, Peak=None,
         plt.savefig(out_filename)
         plt.close()
 
-def density_v_r(Peak, stars_to_plot, background_r, mode = 'circle', ax=None, legend=True):
+def density_v_r(Peak, stars_to_plot, mode = 'circle', ax=None, legend=True):
     '''
     Plots line plot of number density (# stars/ area) vs radii from peak center
 
@@ -363,8 +373,8 @@ def density_v_r(Peak, stars_to_plot, background_r, mode = 'circle', ax=None, leg
     
     if ax is None:
         fig, ax = plt.subplots(1,1)
-        
-    radii = np.linspace(0.005,background_r,50)
+    radius_arcmin = stars_to_plot[0].r_arcmin
+    radii = np.linspace(0.005,radius_arcmin*60,50)
     y_max = 0
     for starsData in stars_to_plot+['uniform']:
         if starsData=='uniform':
@@ -375,29 +385,37 @@ def density_v_r(Peak, stars_to_plot, background_r, mode = 'circle', ax=None, leg
         for r in radii:
             if mode == 'annulus':
                 r2 = r-0.005
-                area = np.pi*(r**2) - np.pi*(r2**2)
                 mask = (angsep<=r) & (angsep>=r2)
-                if radii.index(r)==0:
-                    unif_mask = (uniform_angsep<=r) & (uniform_angsep>=r2)
+                #area in arcmin^-2
+                r=r*60
+                r2=r2*60
+                area = np.pi*(r**2) - np.pi*(r2**2)
             elif mode == 'circle':
-                area = np.pi*(r**2)
+                #r needs to be in degrees for angsep
                 mask = (angsep<=r)
                 if np.where(radii==r)[0][0]==0:
                     unif_mask = (uniform_angsep<=r)
+                #area in arcmin^-2
+                r=r*60
+                area = np.pi*(r**2)
             sum_within = np.sum(mask)
             density.append(sum_within / area)
 
-        density_prob = utils.normalize_array(density,radii)
+        #density_prob = utils.normalize_array(density,radii)
+        density_prob = density
         if np.max(density_prob)>y_max:
             y_max=np.max(density_prob)
         if starsData=='uniform':
-            ax.scatter(radii, density_prob, label = 'Uniform density test', c='k')
+            ax.plot(radii, density_prob, label = 'Uniform density test', **{'color': 'k', 'marker': 'o'})
         else:
-            ax.scatter(radii, density_prob, label = starsData.label, c=starsData.color)
+            ax.plot(radii, density_prob, label = starsData.label, **{'color': starsData.color, 'marker': 'o'})
         
     ax.plot(np.linspace(aper_r,aper_r,10), np.linspace(0,y_max+5,10),
             c=radius_color, ls='--', alpha=0.5, label='Aperature radius of peak')
-    ax.set(xlabel = 'Angular separation from center (deg)', ylabel= 'Normalized density (deg$^{-2}$)', xlim=(0,aper_r*4), ylim=(0,y_max+5))
+    ticks = np.linspace(radii[0],radii[-1],5)
+    labels = [str(t*60) for t in ticks]
+    ax.set_xticks(ticks, labels=labels)
+    ax.set(xlabel = 'Angular separation from center (arcmin)', ylabel= 'Normalized density (arcmin$^{-2}$)', xlim=(0,aper_r*4), ylim=(0,y_max+5))
     if legend==True:
         ax.legend()
     
@@ -457,8 +475,8 @@ def isochrone_plot(iso_list, stars_band_dict,
     '''
     if ax is None:
     	fig, ax = plt.subplots(1,1, figsize=(6,6))
-    
-    if len(stars_band_dict.keys()) == 1:
+    '''
+     if len(stars_band_dict.keys()) == 1:
         label = list(stars_band_dict.keys())[0]
         band1, band2 = stars_band_dict[label]['data']
         h = ax.hist2d(band1.mag - band2.mag, band1.mag, bins=100,
@@ -470,7 +488,8 @@ def isochrone_plot(iso_list, stars_band_dict,
                xlim = x_lim, ylim = y_lim, title = title)
         
     else:
-        for label in stars_band_dict.keys():
+    '''
+    for label in stars_band_dict.keys():
             band1, band2 = stars_band_dict[label]['data']
             markers = stars_band_dict[label]['markers']
             if markers=='hist':
@@ -494,12 +513,12 @@ def isochrone_plot(iso_list, stars_band_dict,
         #index = np.min(np.where(iso.stage == iso.hb_stage)[0]) + 1
         index = np.min(np.where(iso.stage >= iso.hb_stage)[0])
         ax.plot(iso.mag_1[0:index] - iso.mag_2[0:index], iso.mag_1[0:index] + dist_mod,
-                color='k', label=f'{round(dist)} kpc', ls=ls[i])
+                color='k', label=f'Marigo2017, {iso.age} Gyr, Z = {iso.metallicity}, $(m-M)_0$ = {round(dist_mod, 2)}', ls=ls[i])
         ax.plot(iso.mag_1[index:] - iso.mag_2[index:], iso.mag_1[index:] + dist_mod,
                 color = 'k', ls=ls[i])
         
     if legend==True:
-        ax.legend(loc='upper right')
+        ax.legend(loc='best', fontsize="small")
 
     if save == True:
         plt.savefig(plots_dir + f'/{filename}.png')

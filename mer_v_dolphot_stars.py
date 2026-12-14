@@ -99,7 +99,7 @@ with fits.open('mer_catalog_v1.fits') as hdul:
     mer_data_before = Table.read(hdul)
 print(mer_data_before.colnames)
 mer_data_before.write('32_9431_euclid.parquet', overwrite=True, format='parquet')
-dolphot_data_before = Table.read('eri6_1deg_2pass_dolphot_unbiased.parquet', format='parquet')
+dolphot_data_before = Table.read('eri6_1deg_2pass_dolphot_new.parquet', format='parquet')
 with fits.open('ugali_euclid_stars_v2.fits') as hdul:
     ugali_data_before = Table.read(hdul)
 # DEFINE ALL THE MAGS AND DUST CORRECT
@@ -483,6 +483,7 @@ bandy1=ymode[0]
 bandy2=ymode[2]
 if ymode[0]=='I':
     bandy1 = f'I{ymode[2]}'
+print(len(ugali_candidates[np.isfinite(ugali_candidates[f'MER_{bandx1}0'] - ugali_candidates[f'MER_{bandx2}0'])]))
 ax0 = axes[0].scatter(ugali_candidates[f'MER_{bandx1}0'] - ugali_candidates[f'MER_{bandx2}0'],
                       ugali_candidates[f'MER_{bandy1}0'] - ugali_candidates[f'MER_{bandy2}0'],
                       c=ugali_candidates['PROB'], cmap=mer_cmap, 
@@ -490,6 +491,7 @@ ax0 = axes[0].scatter(ugali_candidates[f'MER_{bandx1}0'] - ugali_candidates[f'ME
 #axes 2: dolphot stars
 snrmask1 = (dol_matched_mer['snr_I'] > snr)
 dol_plot_wmask([low_ugali_mask & snrmask1, high_ugali_mask & snrmask1], axes, data=dol_matched_mer, title = f'Matched stars with DOLPHOT $I_E$ SNR > {snr}')
+print(len(ugali_candidates[ugali_candidates[f'DOL_H0']<99]))
 ax1 = axes[1].scatter(ugali_candidates[f'DOL_{xmode[0]}0'] - ugali_candidates[f'DOL_{xmode[2]}0'],
                       ugali_candidates[f'DOL_{ymode[0]}0'] - ugali_candidates[f'DOL_{ymode[2]}0'],
                       c=ugali_candidates['PROB'], cmap=dol_cmap, 
@@ -559,7 +561,7 @@ for h, text in zip(leg.legend_handles, leg.get_texts()):
     #    h.set_sizes([size])
 #fig.suptitle(f"MER- vs DOLPHOT-selected stars within {l}'x{l}' cutout")
 plt.tight_layout(pad=1.12)
-fig.savefig(f'mer_dolphot_highsnr_ugali_{ymode[0]}_{ymode[2]}_v_{xmode[0]}_{xmode[2]}')
+fig.savefig(f'mer_dolphot_highsnr_NEWugali_{ymode[0]}_{ymode[2]}_v_{xmode[0]}_{xmode[2]}')
 plt.close(fig=fig)
 
 #note: for the stellar selection used VIS_TO_H,

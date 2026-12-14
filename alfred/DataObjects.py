@@ -113,12 +113,12 @@ class EuclidData(Data):
             mag = utils.flux2mag(data[fluxcol]*(10**3))
             magerr = utils.fluxerr2magerr(data[fluxcol]*(10**3), data[fluxerrcol]*(10**3))
             if 'VIS_TO' in band:
-                name = 'VIS'
+                name = 'I'
             else:
                 name = band
             mag0 = utils.flux2correctedmag(data[fluxcol]*(10**3), self.ra, self.dec, name)
             band_dict[name] = (mag0, mag, magerr)
-        self.VIS = Band(band_dict['VIS'], 'VIS')
+        self.VIS = Band(band_dict['I'], 'I')
         self.H = Band(band_dict['H'], 'H')
         self.Y = Band(band_dict['Y'], 'Y')
         self.J = Band(band_dict['J'], 'J')
@@ -132,7 +132,7 @@ class EuclidData(Data):
         self.J_mag = self.J.mag
         self.J_magerr = self.J.magerr
 
-        band_dict = {'VIS' : self.VIS, 'H' : self.H, 'Y' : self.Y, 'J' : self.J}
+        band_dict = {'I' : self.VIS, 'H' : self.H, 'Y' : self.Y, 'J' : self.J}
         self.band1 = band_dict[isoband1]
         self.band2 = band_dict[isoband2]
 
@@ -220,7 +220,7 @@ class LSSTnEuclidData(LSSTData, EuclidData):
 
     def iso_band_initialize(self, iso_band1, iso_band2):
         band_dict = {'g' : self.g, 'r' : self.r, 'i' : self.i, 'z' : self.z, 'y' : self.y,
-                    'VIS' : self.VIS, 'Y' : self.Y, 'J' : self.J, 'H' : self.H}
+                    'I' : self.VIS, 'Y' : self.Y, 'J' : self.J, 'H' : self.H}
         self.band1 = band_dict[iso_band1]
         self.band2 = band_dict[iso_band2]
 
@@ -255,13 +255,13 @@ class DESnEuclidData(DESData, EuclidData):
 
     def iso_band_initialize(self, iso_band1, iso_band2):
         band_dict = {'g' : self.g, 'r' : self.r, 'i' : self.i, 'z' : self.z, 'y' : self.y,
-                    'VIS' : self.VIS, 'Y' : self.Y, 'J' : self.J, 'H' : self.H}
+                    'I' : self.VIS, 'Y' : self.Y, 'J' : self.J, 'H' : self.H}
         self.band1 = band_dict[iso_band1]
         self.band2 = band_dict[iso_band2]
         
 
 class Peak():
-    def __init__(self, results_T, hist, hist_smooth, iso_starsData, iso, SearchRegion):
+    def __init__(self, results_T, hist, hist_smooth, iso_starsData, noniso_starsData, iso, SearchRegion):
         #results_T = ra_peak, dec_peak, r_peak, sig_peak, distance_modulus, n_obs_peak, n_obs_half_peak, n_model_peak
         self.ra = results_T[0]
         self.dec = results_T[1]
@@ -281,21 +281,24 @@ class Peak():
             self.id = np.nan
         self.member_candidates = iso_starsData
         self.iso_stars = iso_starsData
+        self.noniso_stars = noniso_starsData
         self.iso = iso
         self.region = SearchRegion
 
-    def stars_within_the_radius(self, starsData=None, r=0, scale=0, set_attr = True):
+    def stars_within_the_radius(self, starsData=None, outer_r=0, scale=0, inner_r = None, set_attr = True):
         '''
         scale is to rescale the radius to allow to be more inclusive
         '''
         if starsData is None:
             starsData = self.iso_stars
         angsep = projector.angsep(starsData.ra, starsData.dec, self.ra, self.dec)
-        if r != 0:
-            sep = r
+        if outer_r != 0:
+            sep = outer_r
         elif scale != 0:
             sep = self.r*scale
         radius_mask = (angsep <= sep)
+        if inner_r is not None:
+            radius_mask &= (angsep >= inner_r)
         try:
             member_candidates = starsData.apply_mask(radius_mask)
         except:
@@ -306,55 +309,69 @@ class Peak():
             self.member_candidates = member_candidates
         return member_candidates
         
-    def diagnostic_plots(self, iso_background_stars, all_background_stars,  iso_near_stars, all_near_stars,
-                         background_r, Region,
-                         plots_dir, data_dir, 
+    def diagnostic_plots(self, iso_background_stars, noniso_background_stars, all_background_stars,
+                         Region,
+                         save_dir, data_dir, 
                          n_plots = 6, preload=True, save=True, cutouts=True):
         '''
         stars_to_plot - list
         n plots has to be even with this logic I suppose (probably 4 or 6)
         will add axes with shape (2, n_plots/2)
         '''
+        near_r = 4 #arcmin
+        annuli_r = [20,20.4] #arcmin
+        iso_near_stars = self.stars_within_the_radius(starsData=iso_background_stars, outer_r=near_r/60, set_attr = False)
+        iso_near_stars.label = f'Isochrone-filtered stars within {near_r} arcmin'
+        iso_near_stars.color = iso_background_stars.color
+        iso_near_stars.r_arcmin = near_r
+        noniso_near_stars = self.stars_within_the_radius(starsData=noniso_background_stars, outer_r=near_r/60, set_attr = False)
+        noniso_near_stars.label = f'Non-filtered stars within {near_r} arcmin'
+        noniso_near_stars.color = noniso_background_stars.color
+        noniso_near_stars.r_arcmin = near_r
+        all_annuli_stars = self.stars_within_the_radius(starsData=all_background_stars, outer_r=annuli_r[1]/60, inner_r = annuli_r[0]/60, set_attr = False)
+        all_annuli_stars.label = f'All stars within {annuli_r[0]}<= r <= {annuli_r[1]} arcmin'
+        all_annuli_stars.color = all_background_stars.color
+        all_annuli_stars.r_arcmin = annuli_r
+        #could see if the color attribute is retained when applying a mask
+
         n_cols = int(n_plots/2)
-        fig = plt.figure(figsize=(17,10))
+        fig = plt.figure(figsize=(12,8))
         spec = gridspec.GridSpec(ncols=n_cols, nrows=2, figure=fig)
         # isochrone plot with just the member_candidates
         plotting_functions.smooth_stellardensity(self, Region, ax=fig.add_subplot(spec[0,0]),legend=True)
-        plotting_functions.candidates_v_background(self, all_background_stars, ax=fig.add_subplot(spec[0,1]), legend=True)
-        plotting_functions.density_v_r(self, [iso_background_stars, all_background_stars], background_r, ax=fig.add_subplot(spec[0,2]),legend=True, mode='circle')
+        plotting_functions.candidates_v_background(self, iso_near_stars, noniso_near_stars, ax=fig.add_subplot(spec[0,1]), legend=True)
+        plotting_functions.density_v_r(self, [iso_background_stars, noniso_background_stars], ax=fig.add_subplot(spec[0,2]),legend=True, mode='annulus')
 
-        iso_plot_dict1 = {all_near_stars.label : {'data':(all_near_stars.band1,all_near_stars.band2),'markers':[5,all_near_stars.color]}}
+        iso_plot_dict1 = {noniso_near_stars.label : {'data':(noniso_near_stars.band1,noniso_near_stars.band2),'markers':[5,noniso_near_stars.color]},
+                          iso_near_stars.label : {'data':(iso_near_stars.band1,iso_near_stars.band2),'markers':[5,iso_near_stars.color]}}
         mem_candidates = self.member_candidates
         if type(mem_candidates)==Data:
             pass
         else:
-            iso_plot_dict1[f'Member candidates (Isochrone-filtered stars\nwithin {self.r} deg)'] = {'data':(mem_candidates.band1,mem_candidates.band2),'markers':[15,mem_candidates.color]}
+            iso_plot_dict1[f'Member candidates (iso stars within {self.r*60} arcmin)'] = {'data':(mem_candidates.band1,mem_candidates.band2),'markers':[15,mem_candidates.color]}
         plotting_functions.isochrone_plot([self.iso], iso_plot_dict1,
                                            legend=True, colorbar=False, x_lim = (-1,1), y_lim = (26,16),
                                            ax = fig.add_subplot(spec[1,0]), save = False)
-        angsep = projector.angsep(all_background_stars.ra, all_background_stars.dec, self.ra, self.dec)
-        sep = 0.25
-        radius_mask = (angsep > sep)
-        annulus_background_stars = all_background_stars.apply_mask(radius_mask)
-        iso_plot_dict2 = {f'All stars within {sep} < r <= 0.5 deg' : {'data':(annulus_background_stars.band1,annulus_background_stars.band2),'markers':[5,all_background_stars.color]}}
+        
+        iso_plot_dict2 = {all_annuli_stars.label : {'data':(all_annuli_stars.band1,all_annuli_stars.band2),'markers':[5,all_annuli_stars.color]}}
         plotting_functions.isochrone_plot([self.iso], iso_plot_dict2,
                                            legend=True, colorbar=False, x_lim = (-1,1), y_lim = (26,16),
                                            ax = fig.add_subplot(spec[1,1]), save = False)
         # if by some miracle that all works, can add a Hess diagram 
 
-        fig.suptitle(f"Peak at {round(self.ra,2)},{round(self.dec,2)} deg, r = {round(self.r,2)} deg, dist mod = {round(self.distance_modulus,2)} ({int(self.distance)} kpc), {round(self.sig,2)} sigma", y=1, fontsize=12)
+        fig.suptitle(f"Peak at {round(self.ra,2)},{round(self.dec,2)} deg, r = {round(self.r*60)} arcmin, dist mod = {round(self.distance_modulus,2)} ({int(self.distance)} kpc), {round(self.sig,2)} sigma", y=1, fontsize=12)
         fig.tight_layout()
         if save == True:
-            save_dir = plots_dir + f'/nside{self.region.nside}_pixel{self.region.pixel}'
+            save_dir = save_dir + f'/diagnostics'
             if not os.path.exists(save_dir):
                 os.mkdir(save_dir)
-            fig.savefig(save_dir + f'/diagnostic_{self.id}.png',dpi=300, bbox_inches = "tight")
-        print('saved to ', save_dir + f'/diagnostic_{self.id}.png')
+            fig.savefig(save_dir + f'/{self.id}.png',dpi=300, bbox_inches = "tight")
+        print('saved to ', save_dir + f'/{self.id}.png')
         plt.close()
 
         # make a separate cutout plot, when I'm ready
         if cutouts==True:
-     
+            fig = plt.figure(figsize=(8,8))
             cutout_radius_deg = 0.05
             cutout_radius_arcsec = cutout_radius_deg*3600 #r in deg, convert to arcsec
 
@@ -369,8 +386,10 @@ class Peak():
                                                             cutout_radius = r)
                         plotting_functions.plotCutout(euclid_file, euclid_name.replace('_',' ').upper(), Peak=self,
                                                 legend=False,subplot=spec[1,1],fig=fig)
+                        print('successfully plotted')
                         break
                     except:
+                        print('exception in the loop')
                         continue    
                 else:
                     print(f'Check tells me to NOT download Euclid image for {r}arcsec')
@@ -384,8 +403,12 @@ class Peak():
                                               flip_x=True,subplot=spec[1,2],fig=fig)
             except:
                 pass
-
             ## eventually add LSST cutout
+
+            if save == True:
+                fig.savefig(save_dir + f'/{self.id}_cutout.png',dpi=300, bbox_inches = "tight")
+                print('cutout saved to ', save_dir + f'/{self.id}_cutout.png')
+            plt.close()
         
         
 

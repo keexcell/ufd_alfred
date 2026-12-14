@@ -68,9 +68,13 @@ def flux2correctedmag(flux, ra, dec, band):
     config['data_dir'] = pckg_dir+'/dustmaps'
 
     sfd = SFDQuery()
-    R_dict = {'VIS':1.83,'Y':0.98,'J':0.60,'H':0.31}
+    R_dict = {'I':1.83,'Y':0.98,'J':0.60,'H':0.31}
 
-    coord = SkyCoord(ra*u.deg, dec*u.deg, frame='icrs')
+    if ra.unit != u.deg:
+        ra = ra*u.deg
+    if dec.unit != u.deg:
+        dec = dec*u.deg
+    coord = SkyCoord(ra, dec, frame='icrs')
     mag = flux2mag(flux)
     ebv = sfd(coord)
     R = R_dict[band]
